@@ -1,6 +1,7 @@
-import {isObject, MergedStream, NewSignal, Stream} from 'vega';
+import {EventStream, isObject, MergedStream, NewSignal, Stream} from 'vega';
 import {parseSelector} from 'vega-event-selector';
 import {array, isString} from 'vega-util';
+import clear from './clear.js';
 import {disableDirectManipulation, TUPLE} from './index.js';
 import {NonPositionScaleChannel} from '../../channel.js';
 import * as log from '../../log/index.js';
@@ -11,6 +12,15 @@ import {UnitModel} from '../unit.js';
 import {TUPLE_FIELDS} from './project.js';
 import {TOGGLE} from './toggle.js';
 import {SelectionCompiler} from './index.js';
+
+function appendEventFilter(streams: Stream[], filter: string) {
+  for (const evt of streams) {
+    const filters = array((evt as {filter?: string | string[]}).filter ?? []);
+    if (!filters.includes(filter)) {
+      (evt as {filter?: string | string[]}).filter = [...filters, filter];
+    }
+  }
+}
 
 const legendBindings: SelectionCompiler<'point'> = {
   defined: (selCmpt) => {
@@ -31,14 +41,8 @@ const legendBindings: SelectionCompiler<'point'> = {
       : {...selDef_.select, toggle: selCmpt.toggle};
     disableDirectManipulation(selCmpt, selDef_);
 
-    if (isObject(selDef.select) && (selDef.select.on || selDef.select.clear)) {
-      const legendFilter = 'event.item && indexof(event.item.mark.role, "legend") < 0';
-      for (const evt of selCmpt.events) {
-        const filters = array(evt.filter ?? []);
-        if (!filters.includes(legendFilter)) {
-          evt.filter = [...filters, legendFilter];
-        }
-      }
+    if (selCmpt.events && isObject(selDef.select) && (selDef.select.on || selDef.select.clear)) {
+      appendEventFilter(selCmpt.events, 'event.item && indexof(event.item.mark.role, "legend") < 0');
     }
 
     const evt = isLegendStreamBinding(selCmpt.bind) ? selCmpt.bind.legend : 'click';
@@ -95,7 +99,10 @@ const legendBindings: SelectionCompiler<'point'> = {
     const valid = values.map((v) => `${v} !== null`).join(' && ');
     const update = `${valid} ? {fields: ${fields}, values: [${values.join(', ')}]} : null`;
 
-    if (selCmpt.events && values.length > 0) {
+    const hasClear = clear.defined(selCmpt);
+    const legendBinding = isLegendStreamBinding(selCmpt.bind) && selCmpt.bind.legend;
+
+    if ((selCmpt.events || hasClear) && values.length > 0) {
       tuple.on.push({
         events: values.map((signal) => ({signal})),
         update,
@@ -106,11 +113,21 @@ const legendBindings: SelectionCompiler<'point'> = {
       delete tuple.on;
     }
 
+    if (hasClear && isObject(legendBinding) && 'merge' in legendBinding) {
+      const legendTypes = new Set(legendBinding.merge.filter((s): s is EventStream => 'type' in s).map((s) => s.type));
+      const overlappingClearStreams = (array(selCmpt.clear) as Stream[]).filter(
+        (evt): evt is EventStream => isObject(evt) && 'type' in evt && legendTypes.has(evt.type),
+      );
+      if (overlappingClearStreams.length > 0) {
+        // Do not let clear events fire on legend clicks that drive the legend binding itself.
+        appendEventFilter(overlappingClearStreams, '!event.item || indexof(event.item.mark.role, "legend") < 0');
+      }
+    }
+
     const toggle = signals.find((s) => s.name === name + TOGGLE);
-    const events = isLegendStreamBinding(selCmpt.bind) && selCmpt.bind.legend;
     if (toggle) {
-      if (!selCmpt.events) toggle.on[0].events = events;
-      else toggle.on.push({...toggle.on[0], events});
+      if (!selCmpt.events) toggle.on[0].events = legendBinding;
+      else toggle.on.push({...toggle.on[0], events: legendBinding});
     }
 
     return signals;

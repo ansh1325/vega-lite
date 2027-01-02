@@ -444,4 +444,68 @@ describe('Interactive Legends', () => {
       ]),
     );
   });
+
+  it('supports clear without explicit on trigger when bound to legend', () => {
+    const m = parseUnitModel({
+      mark: 'point',
+      encoding: {
+        x: {field: 'Horsepower', type: 'quantitative'},
+        y: {field: 'Miles_per_Gallon', type: 'quantitative'},
+        color: {field: 'Origin', type: 'nominal'},
+      },
+    });
+    m.parseScale();
+    m.component.selection = parseUnitSelection(m, [
+      {
+        name: 'clearClick',
+        select: {type: 'point', fields: ['Origin'], toggle: 'true', clear: 'click'},
+        bind: 'legend',
+      },
+      {
+        name: 'clearDblclick',
+        select: {type: 'point', fields: ['Origin'], toggle: 'true', clear: 'dblclick'},
+        bind: 'legend',
+      },
+    ]);
+    m.parseLegends();
+
+    expect(assembleUnitSelectionSignals(m, [])).toEqual(
+      expect.arrayContaining([
+        {
+          name: 'clearClick_tuple',
+          on: [
+            {
+              events: [{signal: 'clearClick_Origin_legend'}],
+              update:
+                'clearClick_Origin_legend !== null ? {fields: clearClick_tuple_fields, values: [clearClick_Origin_legend]} : null',
+            },
+            {
+              events: [
+                {
+                  source: 'view',
+                  type: 'click',
+                  filter: ['!event.item || indexof(event.item.mark.role, "legend") < 0'],
+                },
+              ],
+              update: 'null',
+            },
+          ],
+        },
+        {
+          name: 'clearDblclick_tuple',
+          on: [
+            {
+              events: [{signal: 'clearDblclick_Origin_legend'}],
+              update:
+                'clearDblclick_Origin_legend !== null ? {fields: clearDblclick_tuple_fields, values: [clearDblclick_Origin_legend]} : null',
+            },
+            {
+              events: [{source: 'view', type: 'dblclick'}],
+              update: 'null',
+            },
+          ],
+        },
+      ]),
+    );
+  });
 });
